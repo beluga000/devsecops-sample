@@ -11,8 +11,8 @@ awk -v keyfile=.out/cosign.pub '
                             while ((getline l < keyfile) > 0) print ind l; next }
   { print }' policy/kyverno/local/verify-images.yaml > .out/verify-images-local.yaml
 kubectl apply -f policy/kyverno/common/ -f .out/verify-images-local.yaml
-kubectl wait --for=condition=Ready clusterpolicy --all --timeout=120s
-# ImageValidatingPolicy 는 상태를 .status.conditionStatus 아래에 둔다
+# ValidatingPolicy / ImageValidatingPolicy 는 상태를 .status.conditionStatus 아래에 둔다
+kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true vpol --all --timeout=120s
 kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true ivpol/verify-images-local --timeout=120s
 
 log "매니페스트 적용 (deploy/overlays/local)"

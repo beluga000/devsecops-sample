@@ -1,97 +1,203 @@
-# 워크로드 보안 기본값 정책.
+# 워크로드 보안 기본값 정책 (ValidatingPolicy, CEL).
 # PR 단계(kyverno CLI)와 클러스터 Admission 단계에서 같은 파일을 쓴다 (Shift-Left + 재검증).
-# 적용 대상: devsecops.io/policy=enforced 라벨이 붙은 네임스페이스
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# 적용 대상: devsecops.io/policy=enforced 라벨이 붙은 네임스페이스의 Pod
+#           (autogen 으로 Deployment/StatefulSet/DaemonSet/Job/CronJob 에도 같은 규칙이 생성된다)
+#
+# Kyverno 1.19 에서 deprecated 된 ClusterPolicy(kyverno.io/v1) 를 통제별 ValidatingPolicy 로 옮겼다.
+#   - 통제 하나 = 정책 하나: 테스트 결과와 거부 메시지가 어떤 통제에 걸렸는지 바로 드러난다.
+#   - ClusterPolicy 때보다 범위를 넓혔다: initContainers 도 digest, 레지스트리, 하드닝, 리소스 검사 대상.
+#   - 공통 부분(match, autogen, variables)은 문서마다 같다. YAML anchor 는 '---' 문서 경계를 넘지 못해 반복한다.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
-  name: workload-baseline
+  name: baseline-image-digest
   annotations:
     policies.kyverno.io/title: Workload security baseline
-    policies.kyverno.io/description: >-
-      digest 고정, 허용 레지스트리, non-root, seccomp, capability 제거,
-      읽기 전용 루트 파일시스템, 리소스 제한, SA 토큰 미마운트를 강제한다.
 spec:
-  background: true
-  rules:
-    - name: require-image-digest
-      match: &match
-        any:
-          - resources:
-              kinds: ["Pod"]
-              namespaceSelector:
-                matchLabels:
-                  devsecops.io/policy: enforced
-      validate:
-        failureAction: Enforce
-        message: "이미지는 태그가 아니라 digest(@sha256:...)로 지정해야 합니다."
-        pattern:
-          spec:
-            containers:
-              - image: "*@sha256:*"
-            =(initContainers):
-              - image: "*@sha256:*"
-
-    - name: restrict-registries
-      match: *match
-      validate:
-        failureAction: Enforce
-        message: "허용된 레지스트리(ghcr.io/beluga000, kind-registry:5000)의 이미지만 사용할 수 있습니다."
-        pattern:
-          spec:
-            containers:
-              - image: "ghcr.io/beluga000/* | kind-registry:5000/*"
-
-    - name: require-pod-hardening
-      match: *match
-      validate:
-        failureAction: Enforce
-        message: "runAsNonRoot=true, seccompProfile=RuntimeDefault, automountServiceAccountToken=false 가 필요합니다."
-        pattern:
-          spec:
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              seccompProfile:
-                type: RuntimeDefault
-
-    - name: require-container-hardening
-      match: *match
-      validate:
-        failureAction: Enforce
-        message: "컨테이너는 privileged=false, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true 여야 합니다."
-        pattern:
-          spec:
-            containers:
-              - securityContext:
-                  =(privileged): false
-                  allowPrivilegeEscalation: false
-                  readOnlyRootFilesystem: true
-
-    - name: drop-all-capabilities
-      match: *match
-      validate:
-        failureAction: Enforce
-        message: "모든 컨테이너는 capabilities.drop 에 ALL 을 포함해야 합니다."
-        foreach:
-          - list: "request.object.spec.containers"
-            deny:
-              conditions:
-                any:
-                  - key: ALL
-                    operator: AnyNotIn
-                    value: "{{ element.securityContext.capabilities.drop[] || `[]` }}"
-
-    - name: require-resources
-      match: *match
-      validate:
-        failureAction: Enforce
-        message: "requests.cpu, requests.memory, limits.memory 를 지정해야 합니다."
-        pattern:
-          spec:
-            containers:
-              - resources:
-                  requests:
-                    cpu: "?*"
-                    memory: "?*"
-                  limits:
-                    memory: "?*"
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+  validations:
+    - expression: "variables.containers.all(c, c.image.contains('@sha256:'))"
+      message: "이미지는 태그가 아니라 digest(@sha256:...)로 지정해야 합니다."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-restrict-registries
+  annotations:
+    policies.kyverno.io/title: Workload security baseline
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+  validations:
+    - expression: >-
+        variables.containers.all(c,
+          c.image.startsWith('ghcr.io/beluga000/') || c.image.startsWith('kind-registry:5000/'))
+      message: "허용된 레지스트리(ghcr.io/beluga000, kind-registry:5000)의 이미지만 사용할 수 있습니다."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-pod-hardening
+  annotations:
+    policies.kyverno.io/title: Workload security baseline
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+  validations:
+    - expression: >-
+        object.spec.?automountServiceAccountToken.orValue(true) == false &&
+        object.spec.?securityContext.?runAsNonRoot.orValue(false) == true &&
+        object.spec.?securityContext.?seccompProfile.?type.orValue('') == 'RuntimeDefault'
+      message: "runAsNonRoot=true, seccompProfile=RuntimeDefault, automountServiceAccountToken=false 가 필요합니다."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-container-hardening
+  annotations:
+    policies.kyverno.io/title: Workload security baseline
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+  validations:
+    - expression: >-
+        variables.containers.all(c,
+          c.?securityContext.?privileged.orValue(false) == false &&
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          c.?securityContext.?readOnlyRootFilesystem.orValue(false) == true)
+      message: "컨테이너는 privileged=false, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true 여야 합니다."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-drop-all-capabilities
+  annotations:
+    policies.kyverno.io/title: Workload security baseline
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+  validations:
+    - expression: >-
+        variables.containers.all(c,
+          'ALL' in c.?securityContext.?capabilities.?drop.orValue([]))
+      message: "모든 컨테이너는 capabilities.drop 에 ALL 을 포함해야 합니다."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: baseline-require-resources
+  annotations:
+    policies.kyverno.io/title: Workload security baseline
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([])"
+  validations:
+    - expression: >-
+        variables.containers.all(c,
+          c.?resources.?requests.?cpu.hasValue() &&
+          c.?resources.?requests.?memory.hasValue() &&
+          c.?resources.?limits.?memory.hasValue())
+      message: "requests.cpu, requests.memory, limits.memory 를 지정해야 합니다."

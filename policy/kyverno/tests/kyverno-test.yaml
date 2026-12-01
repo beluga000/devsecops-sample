@@ -8,66 +8,97 @@ resources:
   - resources.yaml
 variables: values.yaml
 results:
-  # 정상 Pod 는 모든 규칙 통과
-  - policy: workload-baseline
-    rule: require-image-digest
+  # 정상 Pod 는 모든 정책 통과
+  - policy: baseline-image-digest
+    isValidatingPolicy: true
     kind: Pod
     resources: [good-pod]
     result: pass
-  - policy: workload-baseline
-    rule: restrict-registries
+  - policy: baseline-restrict-registries
+    isValidatingPolicy: true
     kind: Pod
     resources: [good-pod]
     result: pass
-  - policy: workload-baseline
-    rule: require-pod-hardening
+  - policy: baseline-pod-hardening
+    isValidatingPolicy: true
     kind: Pod
     resources: [good-pod]
     result: pass
-  - policy: workload-baseline
-    rule: require-container-hardening
+  - policy: baseline-container-hardening
+    isValidatingPolicy: true
     kind: Pod
     resources: [good-pod]
     result: pass
-  - policy: workload-baseline
-    rule: drop-all-capabilities
+  - policy: baseline-drop-all-capabilities
+    isValidatingPolicy: true
     kind: Pod
     resources: [good-pod]
     result: pass
-  - policy: workload-baseline
-    rule: require-resources
+  - policy: baseline-require-resources
+    isValidatingPolicy: true
     kind: Pod
     resources: [good-pod]
     result: pass
   # latest 태그 + 외부 레지스트리
-  - policy: workload-baseline
-    rule: require-image-digest
+  - policy: baseline-image-digest
+    isValidatingPolicy: true
     kind: Pod
     resources: [bad-pod-latest-tag]
     result: fail
-  - policy: workload-baseline
-    rule: restrict-registries
+  - policy: baseline-restrict-registries
+    isValidatingPolicy: true
     kind: Pod
     resources: [bad-pod-latest-tag]
     result: fail
   # 하드닝 누락
-  - policy: workload-baseline
-    rule: require-pod-hardening
+  - policy: baseline-pod-hardening
+    isValidatingPolicy: true
     kind: Pod
     resources: [bad-pod-no-hardening]
     result: fail
-  - policy: workload-baseline
-    rule: require-container-hardening
+  - policy: baseline-container-hardening
+    isValidatingPolicy: true
     kind: Pod
     resources: [bad-pod-no-hardening]
     result: fail
-  - policy: workload-baseline
-    rule: drop-all-capabilities
+  - policy: baseline-drop-all-capabilities
+    isValidatingPolicy: true
     kind: Pod
     resources: [bad-pod-no-hardening]
     result: fail
-  - policy: workload-baseline
-    rule: require-resources
+  - policy: baseline-require-resources
+    isValidatingPolicy: true
     kind: Pod
     resources: [bad-pod-no-hardening]
+    result: fail
+  # 본 컨테이너는 정상, initContainer 만 위반 (ClusterPolicy 때는 일부 통과하던 경우)
+  - policy: baseline-image-digest
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [bad-pod-init-container]
+    result: fail
+  - policy: baseline-restrict-registries
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [bad-pod-init-container]
+    result: fail
+  - policy: baseline-pod-hardening
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [bad-pod-init-container]
+    result: pass
+  - policy: baseline-container-hardening
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [bad-pod-init-container]
+    result: fail
+  - policy: baseline-drop-all-capabilities
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [bad-pod-init-container]
+    result: fail
+  - policy: baseline-require-resources
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [bad-pod-init-container]
     result: fail
