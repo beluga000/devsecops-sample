@@ -39,7 +39,8 @@ policy/kyverno/local         서명/증명 검증 (ImageValidatingPolicy, 키 �
 policy/kyverno/github        서명/증명 검증 (ImageValidatingPolicy, GitHub OIDC keyless + SLSA v1)
 policy/kyverno/tests         정책 단위 테스트 (정상/위반 리소스)
 scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함수
-.github/workflows/ci.yml     표준 파이프라인
+.github/workflows/ci.yml     표준 파이프라인 (게이트, GitOps PR)
+.github/workflows/build.yml  빌드 + G2 + 서명/증명 재사용 워크플로 (SLSA Build L3 격리 빌더)
 .github/workflows/scorecard.yml  OpenSSF Scorecard
 ```
 
@@ -50,7 +51,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 | ① 커밋 (G0) | 비밀 유출 차단, 서명 커밋, 코드 소유자 리뷰 | `.pre-commit-config.yaml`, `.github/CODEOWNERS`, 브랜치 보호(아래) |
 | ② CI (G1) | Secret / SAST / SCA / IaC / 정책 / 워크플로 보안 | `scripts/ci/scan-source.sh`, CodeQL, dependency-review |
 | ② CI Runner | 최소 권한, Action SHA 고정, egress 감시, 자격 증명 비보존 | `ci.yml` (`permissions: {}`, harden-runner, `persist-credentials: false`) |
-| ③ 산출물 (G2) | SBOM, 취약점 게이트, 서명, 증명, SLSA provenance | `scripts/ci/scan-image.sh`, cosign keyless, `actions/attest-build-provenance` |
+| ③ 산출물 (G2) | SBOM, 취약점 게이트, 서명, 증명, SLSA Build L3 provenance | `build.yml`(재사용 워크플로), `scripts/ci/scan-image.sh`, cosign keyless, `actions/attest-build-provenance` |
 | ④ CD | GitOps(CI 는 클러스터 권한 없음), Admission 재검증 | `update-manifest` job, `policy/kyverno/*` |
 | ④ 워크로드 | PSA restricted, non-root, seccomp, cap drop ALL, RO rootfs, AppArmor | `deploy/base/*`, `policy/kyverno/common` |
 | ⑤ 런타임 | default-deny 네트워크, 라벨 기반 허용 | `deploy/base/networkpolicy.yaml` |
@@ -93,7 +94,9 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 4. **로컬 레지스트리는 TLS 필요**: Kyverno 가 referrer 를 HTTPS 로만 조회합니다. 자체 서명 CA 를 Kyverno(`SSL_CERT_DIR`)와 containerd(`hosts.toml`)에 신뢰시키는 방식으로 insecure 옵션 없이 구성했습니다.
 5. **Docker Desktop(WSL2) 커널은 AppArmor 미지원**: `appArmorProfile: RuntimeDefault` Pod 를 kubelet 이 거부하므로 로컬 overlay 에서만 제거합니다. 운영 노드에서는 유지합니다.
 6. **trivy 는 작업 폴더의 `trivy.yaml` 을 자동으로 읽음**: 소스 검사 설정이 이미지 검사에 섞이지 않도록 `trivy-source.yaml` 로 분리했습니다.
-7. **slsa-github-generator v2.1.0 의 provenance 를 Kyverno 가 읽지 못함**: 첫 CI 산출물을 운영용 정책으로 검증해 보니 서명, SBOM, 취약점 증명은 통과했지만 provenance 에서 거부됐습니다. 생성기가 기존 `.att` 태그 형식으로 저장하기 때문입니다. GitHub 공식 `actions/attest-build-provenance`(Sigstore bundle, OCI referrer)로 교체했습니다. 서명 주체가 빌드 워크플로 자신이므로 SLSA Build L2 이며, 빌드를 재사용 워크플로로 분리하면 L3 를 충족합니다.
+7. **slsa-github-generator v2.1.0 의 provenance 를 Kyverno 가 읽지 못함**: 첫 CI 산출물을 운영용 정책으로 검증해 보니 서명, SBOM, 취약점 증명은 통과했지만 provenance 에서 거부됐습니다. 생성기가 기존 `.att` 태그 형식으로 저장하기 때문입니다. GitHub 공식 `actions/attest-build-provenance`(Sigstore bundle, OCI referrer)로 교체했습니다. 이후 빌드를 재사용 워크플로(`build.yml`)로 분리해 SLSA Build L3 로 올렸습니다(아래 8번).
+
+8. **SLSA Build L3 = 재사용 워크플로 분리**: 빌드, 서명, provenance 생성을 `build.yml`(`workflow_call`, 입력 없음)로 옮기면 Fulcio 인증서의 서명 주체와 provenance 의 `runDetails.builder.id` 가 `build.yml` 이 되고, `buildDefinition.externalParameters.workflow` 에는 호출자 `ci.yml` 이 남습니다. 호출하는 워크플로가 빌드 step 이나 서명 신원을 바꿀 수 없으므로 "격리된 빌더가 서명한 위조 불가 provenance" 조건을 충족합니다. Kyverno 정책은 서명 주체(`build.yml`)와 호출자(`ci.yml`, main)를 함께 검사합니다. 정책을 바꾸면 이전 빌더(`ci.yml`)가 서명한 이미지는 거부되므로, 운영에서는 새 빌더로 만든 이미지를 먼저 배포한 뒤 정책을 바꾸는 순서를 지킵니다.
 
 ## GitHub 에 올릴 때 설정할 것
 
@@ -111,7 +114,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 ## 남은 과제
 
 - [x] GitHub 에서 실제 실행: keyless 서명, SBOM/취약점 증명을 Sigstore 공개 인프라와 Kyverno(운영용 정책)로 검증 완료
-- [ ] 빌드를 재사용 워크플로로 분리해 SLSA Build L3 충족
+- [x] 빌드를 재사용 워크플로(`build.yml`)로 분리해 SLSA Build L3 충족
 - [ ] 서명된 커밋 필수화 (개발자 SSH 서명 설정 후 ruleset 에 `required_signatures` 추가. 봇 커밋은 API 커밋으로 전환 필요)
 - [ ] `policy/kyverno/common` 을 `ValidatingPolicy`(CEL) 로 이전 (`ClusterPolicy` 는 Kyverno 1.19 에서 deprecated, 현재는 동작함)
 - [ ] harden-runner `egress-policy: audit` → 수집된 목록으로 `block` 전환
