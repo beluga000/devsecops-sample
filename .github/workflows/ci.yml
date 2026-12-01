@@ -123,23 +123,35 @@ jobs:
           permission-pull-requests: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # 토큰은 push 하는 순간에만 쓴다
-      - name: Open PR with new digest
+          persist-credentials: false
+      # 커밋은 git push 가 아니라 REST API 로 만든다.
+      #   API 로 만든 App 커밋은 GitHub 가 서명해 "Verified" 가 된다 → 서명 커밋 필수 규칙(required_signatures)을 통과.
+      #   러너에 서명 키를 둘 필요가 없고, 커밋 작성자는 자동으로 <app>[bot] 이 된다.
+      - name: Open PR with new digest (API 커밋 = GitHub 서명)
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
+          set -euo pipefail
+          file=deploy/overlays/staging/kustomization.yaml
           branch="deploy/staging-${GITHUB_SHA::7}"
-          bot_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
-          git config user.name  "${APP_SLUG}[bot]"
-          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          repo="repos/${GITHUB_REPOSITORY}"
 
-          sed -i "s|digest: sha256:.*|digest: ${DIGEST}|" deploy/overlays/staging/kustomization.yaml
-          git switch -c "$branch"
-          git commit -am "deploy(staging): ${GITHUB_SHA::7} (${DIGEST:7:12})"
-          # 커밋별 봇 전용 브랜치라 재실행 시 덮어쓴다
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          # 빌드한 커밋 기준으로 봇 전용 브랜치를 만든다 (재실행 시 같은 커밋으로 되돌린 뒤 다시 커밋)
+          if gh api "${repo}/git/ref/heads/${branch}" >/dev/null 2>&1; then
+            gh api -X PATCH "${repo}/git/refs/heads/${branch}" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "${repo}/git/refs" -f ref="refs/heads/${branch}" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+
+          sed -i "s|digest: sha256:.*|digest: ${DIGEST}|" "$file"
+          blob_sha="$(gh api "${repo}/contents/${file}?ref=${branch}" --jq .sha)"
+          gh api -X PUT "${repo}/contents/${file}" \
+            -f message="deploy(staging): ${GITHUB_SHA::7} (${DIGEST:7:12})" \
+            -f content="$(base64 -w0 "$file")" \
+            -f sha="$blob_sha" \
+            -f branch="$branch" \
+            --jq '"커밋 " + .commit.sha[0:7] + " (verified=" + (.commit.verification.verified|tostring) + ")"'
 
           if gh pr view "$branch" --json state --jq .state 2>/dev/null | grep -q OPEN; then
             echo "이미 열린 PR 이 있어 브랜치만 갱신했습니다."
