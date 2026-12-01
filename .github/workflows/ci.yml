@@ -38,8 +38,24 @@ jobs:
     steps:
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
-          # 처음에는 audit 으로 실제 접속 대상을 수집한 뒤 block + allowed-endpoints 로 전환한다.
-          egress-policy: audit
+          # audit 모드 14회 실행에서 수집한 접속 대상만 허용한다 (그 외 egress 는 차단).
+          # 새 도구나 레지스트리를 추가하면 여기도 갱신해야 job 이 실패하지 않는다.
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            results-receiver.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            ghcr.io:443
+            pkg-containers.githubusercontent.com:443
+            registry-1.docker.io:443
+            auth.docker.io:443
+            production.cloudfront.docker.com:443
+            mirror.gcr.io:443
+            check.trivy.dev:443
+            tuf-repo-cdn.sigstore.dev:443
+            api.github.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # gitleaks 가 전체 커밋 이력을 검사
