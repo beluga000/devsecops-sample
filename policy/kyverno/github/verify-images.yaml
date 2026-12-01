@@ -1,0 +1,80 @@
+# 운영용 서명/증명 검증 정책 (GitHub Actions OIDC keyless + Sigstore 공개 인프라).
+# 신원(subject)은 와일드카드 없이 "이 저장소의 ci.yml 워크플로, main 브랜치"로 고정한다.
+# 로컬 키 기반 버전(policy/kyverno/local/verify-images.yaml)과 검증 항목은 같고 attestor 만 다르다.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-images-github
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 30
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  matchImageReferences:
+    - glob: "ghcr.io/beluga000/devsecops-sample*"
+  validationConfigurations:
+    required: true
+    mutateDigest: true
+    verifyDigest: true
+  attestors:
+    # CI 빌드 워크플로가 서명한 것 (이미지 서명, SBOM, 취약점 증명)
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/beluga000/devsecops-sample/.github/workflows/ci.yml@refs/heads/main
+        ctlog:
+          url: https://rekor.sigstore.dev
+    # SLSA 생성기(격리된 재사용 워크플로)가 서명한 provenance
+    - name: slsa
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: '^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+        ctlog:
+          url: https://rekor.sigstore.dev
+  attestations:
+    - name: sbom
+      intoto:
+        type: https://cyclonedx.org/bom
+    - name: vuln
+      intoto:
+        type: https://cosign.sigstore.dev/attestation/vuln/v1
+    - name: provenance
+      intoto:
+        type: https://slsa.dev/provenance/v0.2
+  # extractPayload 는 in-toto statement 전체를 돌려준다 → 내용은 .predicate 아래에 있다.
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.ci])).all(n, n > 0)
+      message: "main 브랜치 CI 워크플로가 서명한 이미지가 아닙니다."
+    - expression: >-
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.sbom, [attestors.ci])).all(n, n > 0)
+      message: "서명된 SBOM(CycloneDX) 증명이 없습니다."
+    - expression: >-
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.vuln, [attestors.ci])).all(n, n > 0)
+      message: "서명된 취약점 스캔 증명이 없습니다."
+    - expression: >-
+        images.containers.map(image, extractPayload(image, attestations.vuln)).all(p,
+          !has(p.predicate.scanner.result.Results) ||
+          !p.predicate.scanner.result.Results.exists(r, has(r.Vulnerabilities) &&
+            r.Vulnerabilities.exists(v, v.Severity == 'CRITICAL')))
+      message: "CRITICAL 취약점이 있는 이미지는 배포할 수 없습니다."
+    - expression: >-
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.provenance, [attestors.slsa])).all(n, n > 0)
+      message: "SLSA provenance 가 없습니다."
+    - expression: >-
+        images.containers.map(image, extractPayload(image, attestations.provenance)).all(p,
+          p.predicate.invocation.configSource.uri == 'git+https://github.com/beluga000/devsecops-sample@refs/heads/main')
+      message: "이 저장소의 main 브랜치에서 빌드된 이미지가 아닙니다."

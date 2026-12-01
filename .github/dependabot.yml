@@ -1,0 +1,15 @@
+# 고정(pin)한 버전과 digest 는 Dependabot 이 갱신 PR 을 연다 → G1/G2 게이트를 다시 통과해야 병합된다.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 14 } # 공개 직후 버전은 2주간 보류 (악성 릴리스 대비)
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 14 }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 14 }

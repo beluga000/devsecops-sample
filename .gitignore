@@ -1,0 +1,6 @@
+.tools/
+.out/
+# 로컬 시연용 서명 키 (공개키만 커밋 대상)
+cosign.key
+*.key
+.demo.log

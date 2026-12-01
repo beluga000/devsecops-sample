@@ -1,0 +1,10 @@
+# 보안 통제 파일은 보안 담당 승인이 필요하다 (브랜치 보호에서 "Require review from Code Owners" 활성화).
+# 실제 팀으로 바꿔 쓴다. 예: @org/security-team
+*                         @beluga000
+/.github/                 @beluga000
+/policy/                  @beluga000
+/scripts/                 @beluga000
+/deploy/                  @beluga000
+/Dockerfile               @beluga000
+/.gitleaks.toml           @beluga000
+/.trivyignore.yaml        @beluga000

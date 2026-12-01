@@ -1,0 +1,73 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: workload-baseline
+policies:
+  - ../common/workload-baseline.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  # 정상 Pod 는 모든 규칙 통과
+  - policy: workload-baseline
+    rule: require-image-digest
+    kind: Pod
+    resources: [good-pod]
+    result: pass
+  - policy: workload-baseline
+    rule: restrict-registries
+    kind: Pod
+    resources: [good-pod]
+    result: pass
+  - policy: workload-baseline
+    rule: require-pod-hardening
+    kind: Pod
+    resources: [good-pod]
+    result: pass
+  - policy: workload-baseline
+    rule: require-container-hardening
+    kind: Pod
+    resources: [good-pod]
+    result: pass
+  - policy: workload-baseline
+    rule: drop-all-capabilities
+    kind: Pod
+    resources: [good-pod]
+    result: pass
+  - policy: workload-baseline
+    rule: require-resources
+    kind: Pod
+    resources: [good-pod]
+    result: pass
+  # latest 태그 + 외부 레지스트리
+  - policy: workload-baseline
+    rule: require-image-digest
+    kind: Pod
+    resources: [bad-pod-latest-tag]
+    result: fail
+  - policy: workload-baseline
+    rule: restrict-registries
+    kind: Pod
+    resources: [bad-pod-latest-tag]
+    result: fail
+  # 하드닝 누락
+  - policy: workload-baseline
+    rule: require-pod-hardening
+    kind: Pod
+    resources: [bad-pod-no-hardening]
+    result: fail
+  - policy: workload-baseline
+    rule: require-container-hardening
+    kind: Pod
+    resources: [bad-pod-no-hardening]
+    result: fail
+  - policy: workload-baseline
+    rule: drop-all-capabilities
+    kind: Pod
+    resources: [bad-pod-no-hardening]
+    result: fail
+  - policy: workload-baseline
+    rule: require-resources
+    kind: Pod
+    resources: [bad-pod-no-hardening]
+    result: fail

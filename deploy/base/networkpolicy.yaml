@@ -1,0 +1,29 @@
+# 1) 네임스페이스 기본 차단 (ingress, egress 모두)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# 2) 허가된 클라이언트 라벨을 가진 Pod 만 8080 접근 허용
+#    운영에서는 여기에 Ingress Controller / Gateway 네임스페이스를 지정한다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-authorized-clients
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: devsecops-sample
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              devsecops.io/client: "authorized"
+      ports:
+        - protocol: TCP
+          port: 8080

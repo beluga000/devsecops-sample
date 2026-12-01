@@ -1,0 +1,9 @@
+.git
+.github
+.tools
+.out
+deploy
+policy
+scripts
+*.md
+**/*_test.go

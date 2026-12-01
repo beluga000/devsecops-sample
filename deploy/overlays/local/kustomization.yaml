@@ -1,0 +1,18 @@
+# 로컬 kind 시연용. digest 는 scripts/local/20-build-sign.sh 가 갱신한다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: app-image
+    newName: kind-registry:5000/devsecops-sample
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+patches:
+  # Docker Desktop(WSL2) 커널은 AppArmor 를 지원하지 않아 kubelet 이 Pod 를 거부한다.
+  # 로컬에서만 제거하며, 운영 노드에서는 base 의 RuntimeDefault 를 그대로 쓴다.
+  - target:
+      kind: Deployment
+      name: devsecops-sample
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/containers/0/securityContext/appArmorProfile

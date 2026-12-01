@@ -1,0 +1,2 @@
+# 셸 스크립트, YAML 이 Windows 체크아웃에서도 LF 를 유지하도록 고정
+* text=auto eol=lf

@@ -1,0 +1,9 @@
+title = "devsecops-sample gitleaks config"
+
+[extend]
+useDefault = true
+
+# 예외는 경로 단위로만, 사유와 함께 둔다.
+[[allowlists]]
+description = "로컬 도구, 산출물, git 내부 파일은 검사 대상 아님"
+paths = ['''(^|/)\.(tools|out|git)/''']

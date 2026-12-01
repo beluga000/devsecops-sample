@@ -1,0 +1,7 @@
+# 예외 등록 양식. 만료일(expired_at)이 지나면 다시 차단된다.
+# vulnerabilities:
+#   - id: CVE-0000-00000
+#     statement: "취약 함수 미사용 (보안팀 OOO 승인, SR-0000)"
+#     expired_at: 2027-01-31
+vulnerabilities: []
+misconfigurations: []

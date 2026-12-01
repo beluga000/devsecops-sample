@@ -1,0 +1,61 @@
+# 로컬 kind 시연용 서명/증명 검증 정책 (키 기반, Kyverno ImageValidatingPolicy).
+# cosign v3 의 새 번들 형식(OCI 1.1 referrers)을 검증하려면 ClusterPolicy 가 아니라 이 타입을 써야 한다.
+# __COSIGN_PUBLIC_KEY__ 는 scripts/local/30-deploy.sh 가 .out/cosign.pub 내용으로 바꿔 적용한다.
+# 운영(GitHub OIDC keyless) 버전은 policy/kyverno/github/verify-images.yaml 참고.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-images-local
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 30
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        devsecops.io/policy: enforced
+  matchImageReferences:
+    - glob: "kind-registry:5000/*"
+  validationConfigurations:
+    required: true
+    mutateDigest: true
+    verifyDigest: true
+  attestors:
+    - name: ciKey
+      cosign:
+        key:
+          data: |
+            __COSIGN_PUBLIC_KEY__
+        ctlog:
+          insecureIgnoreTlog: true # 오프라인 서명 (Rekor 미사용)
+          insecureIgnoreSCT: true
+  attestations:
+    - name: sbom
+      intoto:
+        type: https://cyclonedx.org/bom
+    - name: vuln
+      intoto:
+        type: https://cosign.sigstore.dev/attestation/vuln/v1
+  # extractPayload 는 in-toto statement 전체를 돌려준다 → 내용은 .predicate 아래에 있다.
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.ciKey])).all(n, n > 0)
+      message: "신뢰된 키로 서명되지 않은 이미지입니다."
+    - expression: >-
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.sbom, [attestors.ciKey])).all(n, n > 0)
+      message: "서명된 SBOM(CycloneDX) 증명이 없습니다."
+    - expression: >-
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.vuln, [attestors.ciKey])).all(n, n > 0)
+      message: "서명된 취약점 스캔 증명이 없습니다."
+    - expression: >-
+        images.containers.map(image, extractPayload(image, attestations.vuln)).all(p,
+          !has(p.predicate.scanner.result.Results) ||
+          !p.predicate.scanner.result.Results.exists(r, has(r.Vulnerabilities) &&
+            r.Vulnerabilities.exists(v, v.Severity == 'CRITICAL')))
+      message: "CRITICAL 취약점이 있는 이미지는 배포할 수 없습니다."

@@ -1,0 +1,14 @@
+# trivy 소스(fs) 검사 설정. 파일명이 trivy.yaml 이면 image 검사에도 자동 적용되므로 이름을 구분한다.
+severity:
+  - CRITICAL
+  - HIGH
+exit-code: 1
+scan:
+  skip-dirs:
+    - .tools
+    - .out
+    - policy/kyverno/tests   # 정책 테스트용 '의도적으로 잘못된' 리소스
+vulnerability:
+  ignore-unfixed: true
+# 예외는 .trivyignore.yaml 에 ID, 사유, 만료일과 함께 기록한다.
+ignorefile: .trivyignore.yaml
