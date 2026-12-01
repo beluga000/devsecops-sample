@@ -97,6 +97,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 7. **slsa-github-generator v2.1.0 의 provenance 를 Kyverno 가 읽지 못함**: 첫 CI 산출물을 운영용 정책으로 검증해 보니 서명, SBOM, 취약점 증명은 통과했지만 provenance 에서 거부됐습니다. 생성기가 기존 `.att` 태그 형식으로 저장하기 때문입니다. GitHub 공식 `actions/attest-build-provenance`(Sigstore bundle, OCI referrer)로 교체했습니다. 이후 빌드를 재사용 워크플로(`build.yml`)로 분리해 SLSA Build L3 로 올렸습니다(아래 8번).
 
 8. **SLSA Build L3 = 재사용 워크플로 분리**: 빌드, 서명, provenance 생성을 `build.yml`(`workflow_call`, 입력 없음)로 옮기면 Fulcio 인증서의 서명 주체와 provenance 의 `runDetails.builder.id` 가 `build.yml` 이 되고, `buildDefinition.externalParameters.workflow` 에는 호출자 `ci.yml` 이 남습니다. 호출하는 워크플로가 빌드 step 이나 서명 신원을 바꿀 수 없으므로 "격리된 빌더가 서명한 위조 불가 provenance" 조건을 충족합니다. Kyverno 정책은 서명 주체(`build.yml`)와 호출자(`ci.yml`, main)를 함께 검사합니다. 정책을 바꾸면 이전 빌더(`ci.yml`)가 서명한 이미지는 거부되므로, 운영에서는 새 빌더로 만든 이미지를 먼저 배포한 뒤 정책을 바꾸는 순서를 지킵니다.
+9. **서명 커밋 필수화와 봇 커밋**: ruleset 의 `required_signatures` 를 켜면 서명 없는 커밋은 push 할 수 없습니다. 러너에서 `git push` 하던 배포 봇 커밋은 REST API(`git/refs` + `PUT contents`)로 바꿨습니다. **GitHub App 설치 토큰**으로 author 를 지정하지 않고 만든 API 커밋은 GitHub 가 서명합니다(사용자 토큰으로 같은 API 를 호출하면 `unsigned`). 러너에 서명 키를 둘 필요가 없습니다.
 
 ## GitHub 에 올릴 때 설정할 것
 
@@ -108,8 +109,18 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
    - Webhook 비활성화, Repository permissions: **Contents: Read and write**, **Pull requests: Read and write** (나머지 없음)
    - "Only on this account" 로 만든 뒤 이 저장소에만 설치
    - 저장소 Settings → Secrets and variables → Actions: Variable `DEPLOY_APP_CLIENT_ID`, Secret `DEPLOY_APP_PRIVATE_KEY`(App 에서 생성한 .pem 전체)
-5. **Settings → Code security**: Secret scanning + Push protection, Dependabot alerts 활성화
-6. 운영 클러스터: Kyverno 설치 후 `policy/kyverno/common` + `policy/kyverno/github` 적용, Argo CD/Flux 가 `deploy/overlays/staging` 을 동기화
+5. **개발자 커밋 서명 (SSH)**
+   ```bash
+   gh auth refresh -h github.com -s admin:ssh_signing_key
+   ssh-keygen -t ed25519 -C "git-signing" -f ~/.ssh/id_ed25519_signing
+   gh ssh-key add ~/.ssh/id_ed25519_signing.pub --type signing --title "git-signing"
+   git config gpg.format ssh
+   git config user.signingkey ~/.ssh/id_ed25519_signing.pub
+   git config commit.gpgsign true        # 저장소 단위. 모든 저장소에 적용하려면 --global
+   ```
+   `user.email` 은 GitHub 계정에 등록된(또는 noreply) 주소여야 Verified 로 표시됩니다.
+6. **Settings → Code security**: Secret scanning + Push protection, Dependabot alerts 활성화
+7. 운영 클러스터: Kyverno 설치 후 `policy/kyverno/common` + `policy/kyverno/github` 적용, Argo CD/Flux 가 `deploy/overlays/staging` 을 동기화
 
 ## 남은 과제
 
