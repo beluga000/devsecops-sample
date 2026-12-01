@@ -98,9 +98,13 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 ## GitHub 에 올릴 때 설정할 것
 
 1. 저장소 생성 후 push (`ghcr.io/<owner>/devsecops-sample` 로 이미지가 올라갑니다. owner 가 다르면 `policy/`, `CODEOWNERS`, `deploy/overlays/staging` 의 `beluga000` 을 바꿉니다)
-2. **Branch protection (main)**: PR 필수, 승인 1명 이상, Code Owners 리뷰, 상태 검사 필수(`source-gate`, `codeql`, `dependency-review`), 서명된 커밋 필수, force push 금지
-3. **Environment `staging`**: Required reviewers, Deployment branches = `main`
-4. **Settings → Actions → General**: Workflow permissions 기본값 Read, "Allow GitHub Actions to create and approve pull requests" 활성화 (GitOps PR 용)
+2. **Ruleset `main-protection`** (main 브랜치): PR 필수, 승인 1명, Code Owners 리뷰, 새 커밋 시 기존 승인 무효화, 대화 해결 필수, 상태 검사 필수(`source-gate`, `codeql`, `dependency-review`), 삭제/force push 금지. 저장소 관리자는 **PR 을 통해서만** 우회 가능(1인 저장소에서 본인 PR 병합용)
+3. **Environment `staging`**: 배포 브랜치를 `main` 으로 제한
+4. **배포 전용 GitHub App** (GitOps PR 생성용, `GITHUB_TOKEN` 으로 만든 PR 은 CI 가 돌지 않기 때문)
+   - Settings → Developer settings → GitHub Apps → New GitHub App
+   - Webhook 비활성화, Repository permissions: **Contents: Read and write**, **Pull requests: Read and write** (나머지 없음)
+   - "Only on this account" 로 만든 뒤 이 저장소에만 설치
+   - 저장소 Settings → Secrets and variables → Actions: Variable `DEPLOY_APP_CLIENT_ID`, Secret `DEPLOY_APP_PRIVATE_KEY`(App 에서 생성한 .pem 전체)
 5. **Settings → Code security**: Secret scanning + Push protection, Dependabot alerts 활성화
 6. 운영 클러스터: Kyverno 설치 후 `policy/kyverno/common` + `policy/kyverno/github` 적용, Argo CD/Flux 가 `deploy/overlays/staging` 을 동기화
 
@@ -108,6 +112,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 
 - [x] GitHub 에서 실제 실행: keyless 서명, SBOM/취약점 증명을 Sigstore 공개 인프라와 Kyverno(운영용 정책)로 검증 완료
 - [ ] 빌드를 재사용 워크플로로 분리해 SLSA Build L3 충족
+- [ ] 서명된 커밋 필수화 (개발자 SSH 서명 설정 후 ruleset 에 `required_signatures` 추가. 봇 커밋은 API 커밋으로 전환 필요)
 - [ ] `policy/kyverno/common` 을 `ValidatingPolicy`(CEL) 로 이전 (`ClusterPolicy` 는 Kyverno 1.19 에서 deprecated, 현재는 동작함)
 - [ ] harden-runner `egress-policy: audit` → 수집된 목록으로 `block` 전환
 - [ ] Argo CD 를 kind 에 올려 GitOps pull 배포까지 로컬 재현
