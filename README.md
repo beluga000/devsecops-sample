@@ -3,7 +3,7 @@
 Zero-Trust 기반 DevSecOps 표준 파이프라인을 실제로 돌려 보기 위한 샘플 프로젝트입니다.
 Go HTTP 서비스 하나를 **소스 → 빌드 → 서명/증명 → 배포 → 런타임**까지 통과시키며, 각 단계의 보안 게이트가 실제로 막는지 검증합니다.
 
-- CI: GitHub Actions (OIDC keyless 서명, SLSA provenance, GitOps PR)
+- CI: GitHub Actions (OIDC keyless 서명, SLSA v1 provenance, GitOps PR)
 - 로컬 재현: kind 클러스터 + TLS 로컬 레지스트리 + Kyverno (키 기반 서명)
 - 원칙: 로컬과 CI가 **같은 스크립트, 같은 도구 버전(digest 고정)**을 쓴다
 
@@ -36,7 +36,7 @@ deploy/overlays/local        kind 용 (digest 는 스크립트가 갱신, AppArm
 deploy/overlays/staging      GitOps 대상 (digest 는 CI 가 PR 로 갱신)
 policy/kyverno/common        워크로드 기본 정책 (ClusterPolicy) — PR 단계와 Admission 에서 같은 파일 사용
 policy/kyverno/local         서명/증명 검증 (ImageValidatingPolicy, 키 기반)
-policy/kyverno/github        서명/증명 검증 (ImageValidatingPolicy, GitHub OIDC keyless + SLSA)
+policy/kyverno/github        서명/증명 검증 (ImageValidatingPolicy, GitHub OIDC keyless + SLSA v1)
 policy/kyverno/tests         정책 단위 테스트 (정상/위반 리소스)
 scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함수
 .github/workflows/ci.yml     표준 파이프라인
@@ -50,7 +50,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 | ① 커밋 (G0) | 비밀 유출 차단, 서명 커밋, 코드 소유자 리뷰 | `.pre-commit-config.yaml`, `.github/CODEOWNERS`, 브랜치 보호(아래) |
 | ② CI (G1) | Secret / SAST / SCA / IaC / 정책 / 워크플로 보안 | `scripts/ci/scan-source.sh`, CodeQL, dependency-review |
 | ② CI Runner | 최소 권한, Action SHA 고정, egress 감시, 자격 증명 비보존 | `ci.yml` (`permissions: {}`, harden-runner, `persist-credentials: false`) |
-| ③ 산출물 (G2) | SBOM, 취약점 게이트, 서명, 증명, SLSA L3 | `scripts/ci/scan-image.sh`, cosign keyless, slsa-github-generator |
+| ③ 산출물 (G2) | SBOM, 취약점 게이트, 서명, 증명, SLSA provenance | `scripts/ci/scan-image.sh`, cosign keyless, `actions/attest-build-provenance` |
 | ④ CD | GitOps(CI 는 클러스터 권한 없음), Admission 재검증 | `update-manifest` job, `policy/kyverno/*` |
 | ④ 워크로드 | PSA restricted, non-root, seccomp, cap drop ALL, RO rootfs, AppArmor | `deploy/base/*`, `policy/kyverno/common` |
 | ⑤ 런타임 | default-deny 네트워크, 라벨 기반 허용 | `deploy/base/networkpolicy.yaml` |
@@ -93,6 +93,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 4. **로컬 레지스트리는 TLS 필요**: Kyverno 가 referrer 를 HTTPS 로만 조회합니다. 자체 서명 CA 를 Kyverno(`SSL_CERT_DIR`)와 containerd(`hosts.toml`)에 신뢰시키는 방식으로 insecure 옵션 없이 구성했습니다.
 5. **Docker Desktop(WSL2) 커널은 AppArmor 미지원**: `appArmorProfile: RuntimeDefault` Pod 를 kubelet 이 거부하므로 로컬 overlay 에서만 제거합니다. 운영 노드에서는 유지합니다.
 6. **trivy 는 작업 폴더의 `trivy.yaml` 을 자동으로 읽음**: 소스 검사 설정이 이미지 검사에 섞이지 않도록 `trivy-source.yaml` 로 분리했습니다.
+7. **slsa-github-generator v2.1.0 의 provenance 를 Kyverno 가 읽지 못함**: 첫 CI 산출물을 운영용 정책으로 검증해 보니 서명, SBOM, 취약점 증명은 통과했지만 provenance 에서 거부됐습니다. 생성기가 기존 `.att` 태그 형식으로 저장하기 때문입니다. GitHub 공식 `actions/attest-build-provenance`(Sigstore bundle, OCI referrer)로 교체했습니다. 서명 주체가 빌드 워크플로 자신이므로 SLSA Build L2 이며, 빌드를 재사용 워크플로로 분리하면 L3 를 충족합니다.
 
 ## GitHub 에 올릴 때 설정할 것
 
@@ -105,7 +106,8 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 
 ## 남은 과제
 
-- [ ] GitHub 에서 실제 실행 검증 (keyless 서명 + SLSA provenance 를 `ImageValidatingPolicy` 로 검증하는 부분은 로컬에서 재현 불가해 아직 미검증)
+- [x] GitHub 에서 실제 실행: keyless 서명, SBOM/취약점 증명을 Sigstore 공개 인프라와 Kyverno(운영용 정책)로 검증 완료
+- [ ] 빌드를 재사용 워크플로로 분리해 SLSA Build L3 충족
 - [ ] `policy/kyverno/common` 을 `ValidatingPolicy`(CEL) 로 이전 (`ClusterPolicy` 는 Kyverno 1.19 에서 deprecated, 현재는 동작함)
 - [ ] harden-runner `egress-policy: audit` → 수집된 목록으로 `block` 전환
 - [ ] Argo CD 를 kind 에 올려 GitOps pull 배포까지 로컬 재현

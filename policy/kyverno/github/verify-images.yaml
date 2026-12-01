@@ -26,22 +26,13 @@ spec:
     mutateDigest: true
     verifyDigest: true
   attestors:
-    # CI 빌드 워크플로가 서명한 것 (이미지 서명, SBOM, 취약점 증명)
+    # CI 빌드 워크플로가 서명한 것 (이미지 서명, SBOM, 취약점 증명, SLSA provenance)
     - name: ci
       cosign:
         keyless:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subject: https://github.com/beluga000/devsecops-sample/.github/workflows/ci.yml@refs/heads/main
-        ctlog:
-          url: https://rekor.sigstore.dev
-    # SLSA 생성기(격리된 재사용 워크플로)가 서명한 provenance
-    - name: slsa
-      cosign:
-        keyless:
-          identities:
-            - issuer: https://token.actions.githubusercontent.com
-              subjectRegExp: '^https://github\.com/slsa-framework/slsa-github-generator/\.github/workflows/generator_container_slsa3\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
         ctlog:
           url: https://rekor.sigstore.dev
   attestations:
@@ -53,7 +44,7 @@ spec:
         type: https://cosign.sigstore.dev/attestation/vuln/v1
     - name: provenance
       intoto:
-        type: https://slsa.dev/provenance/v0.2
+        type: https://slsa.dev/provenance/v1
   # extractPayload 는 in-toto statement 전체를 돌려준다 → 내용은 .predicate 아래에 있다.
   validations:
     - expression: >-
@@ -72,9 +63,11 @@ spec:
             r.Vulnerabilities.exists(v, v.Severity == 'CRITICAL')))
       message: "CRITICAL 취약점이 있는 이미지는 배포할 수 없습니다."
     - expression: >-
-        images.containers.map(image, verifyAttestationSignatures(image, attestations.provenance, [attestors.slsa])).all(n, n > 0)
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.provenance, [attestors.ci])).all(n, n > 0)
       message: "SLSA provenance 가 없습니다."
     - expression: >-
         images.containers.map(image, extractPayload(image, attestations.provenance)).all(p,
-          p.predicate.invocation.configSource.uri == 'git+https://github.com/beluga000/devsecops-sample@refs/heads/main')
+          p.predicate.buildDefinition.externalParameters.workflow.repository == 'https://github.com/beluga000/devsecops-sample' &&
+          p.predicate.buildDefinition.externalParameters.workflow.ref == 'refs/heads/main' &&
+          p.predicate.buildDefinition.externalParameters.workflow.path == '.github/workflows/ci.yml')
       message: "이 저장소의 main 브랜치에서 빌드된 이미지가 아닙니다."

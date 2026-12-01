@@ -1,6 +1,6 @@
 # Zero-Trust DevSecOps 표준 파이프라인
 #   PR   : G1 소스 게이트 (secret, test, SAST, SCA/IaC, 정책) + CodeQL + 의존성 리뷰
-#   main : G1 → 빌드 → G2 이미지 게이트 → keyless 서명/증명 → SLSA provenance → GitOps PR
+#   main : G1 → 빌드 → G2 이미지 게이트 → keyless 서명/증명 + SLSA provenance → GitOps PR
 #
 # 원칙
 #   - 기본 권한 없음(permissions: {}), job 마다 필요한 권한만 부여
@@ -85,8 +85,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write # ghcr.io 푸시
+      packages: write # ghcr.io 푸시 (서명/증명 포함)
       id-token: write # OIDC → Fulcio 단기 인증서 (keyless 서명)
+      attestations: write # GitHub 증명 저장소에 provenance 기록
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -109,7 +110,7 @@ jobs:
           push: true
           tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           build-args: VERSION=${{ github.sha }}
-          # provenance 는 SLSA 생성기(격리된 워크플로)가 만든다
+          # provenance 는 아래 attest-build-provenance 가 서명된 증명으로 만든다
           provenance: false
           sbom: false
 
@@ -137,6 +138,13 @@ jobs:
           cosign verify "$IMAGE" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main"
+      # SLSA v1 provenance. Sigstore bundle 을 OCI referrer 로 저장해 Kyverno ImageValidatingPolicy 가 읽을 수 있다.
+      # (slsa-github-generator v2.1.0 은 기존 .att 태그 형식이라 ImageValidatingPolicy 가 찾지 못함 → 교체)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-evidence
@@ -145,27 +153,11 @@ jobs:
             .out/vuln.cosign.json
           retention-days: 90
 
-  # ───────────────────── SLSA Build L3 provenance ─────────────────────
-  provenance:
-    needs: build
-    permissions:
-      actions: read
-      id-token: write
-      packages: write
-    # SLSA 생성기는 SHA 가 아니라 태그로 참조해야 한다 (생성기가 자기 참조 태그를 검증하는 구조).
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0 # zizmor: ignore[unpinned-uses]
-    with:
-      image: ghcr.io/${{ github.repository }}
-      digest: ${{ needs.build.outputs.digest }}
-      registry-username: ${{ github.actor }}
-    secrets:
-      registry-password: ${{ secrets.GITHUB_TOKEN }}
-
   # ───────────────────── GitOps: 매니페스트 갱신 PR ─────────────────────
   # CI 는 클러스터 자격 증명을 갖지 않는다. digest 만 바꾼 PR 을 열고,
   # 병합되면 Argo CD/Flux 가 pull 해서 배포한다 (클러스터의 Kyverno 가 다시 검증).
   update-manifest:
-    needs: [build, provenance]
+    needs: build
     runs-on: ubuntu-latest
     environment: staging # 보호된 environment (승인자, main 만 허용)
     permissions:
