@@ -25,6 +25,7 @@ bash scripts/local/99-down.sh   # 정리
 | `scripts/local/20-build-sign.sh` | 빌드 → 푸시 → **G2 이미지 게이트**(syft SBOM, trivy) → cosign 서명 + SBOM/취약점 증명 → overlay digest 갱신 |
 | `scripts/local/30-deploy.sh` | Kyverno 정책 적용 후 `deploy/overlays/local` 배포 |
 | `scripts/local/40-verify.sh` | 보안 통제 검증 10건 + 실행 중인 프로세스의 커널 보안 속성 확인 |
+| `scripts/local/50-argocd.sh` | **GitOps pull 배포**: Argo CD 설치(버전 + 매니페스트 SHA-256 고정) → main 의 `deploy/overlays/staging` 동기화. 이미지는 GitHub Actions 산출물, 검증은 운영용 정책(`policy/kyverno/github`) |
 
 ## 디렉터리 구조
 
@@ -34,6 +35,7 @@ Dockerfile                   멀티 스테이지, distroless static:nonroot, 베
 deploy/base                  Namespace(PSA restricted), SA(토큰 미마운트), Deployment(하드닝), NetworkPolicy(default-deny)
 deploy/overlays/local        kind 용 (digest 는 스크립트가 갱신, AppArmor 제거 패치)
 deploy/overlays/staging      GitOps 대상 (digest 는 CI 가 PR 로 갱신, deploy/ 만 바뀐 main push 는 재빌드 안 함)
+deploy/argocd                Argo CD AppProject(소스/대상/리소스 종류 제한) + kind 용 Application
 policy/kyverno/common        워크로드 기본 정책 (ValidatingPolicy 6개, CEL) — PR 단계와 Admission 에서 같은 파일 사용
 policy/kyverno/local         서명/증명 검증 (ImageValidatingPolicy, 키 기반)
 policy/kyverno/github        서명/증명 검증 (ImageValidatingPolicy, GitHub OIDC keyless + SLSA v1)
@@ -101,6 +103,13 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 10. **ClusterPolicy → ValidatingPolicy 이전**: 통제 하나를 정책 하나로 나눴습니다(`baseline-*` 6개). CLI 테스트와 Admission 거부 메시지에 어떤 통제가 걸렸는지 바로 나옵니다. `autogen.podControllers` 로 Deployment 등에도 같은 규칙이 생성되며, PR 단계 `kyverno apply` 와 클러스터 Admission 양쪽에서 동작을 확인했습니다. 이전 정책은 initContainer 의 하드닝, 리소스, 레지스트리를 검사하지 않았는데 이번에 범위를 넓혔습니다. 같은 파일을 여러 문서로 나눌 때 YAML anchor 는 `---` 경계를 넘지 못하므로 공통 부분은 반복해서 씁니다. 클러스터에서는 PSA restricted 가 Kyverno 보다 먼저 거부하므로, 정책 자체 검증은 PSA 를 `privileged` 로 둔 임시 네임스페이스에서 했습니다(이중 방어가 실제로 겹쳐 동작함).
 11. **harden-runner audit → block**: 허용 목록은 audit 모드 실행 로그(Post harden-runner 단계의 `endpoint called ..., domain: ...` 줄)를 최근 14회 모아 만들었습니다. 같은 로그의 대문자 `DOMAIN ...` 목록은 harden-runner 가 내장한 악성 도메인 차단 목록이지 실제 접속이 아닙니다. 결과 업로드용 `productionresultssaN.blob.core.windows.net`, `run-actions-N-*.actions.githubusercontent.com` 처럼 실행마다 바뀌는 호스트는 와일드카드로 허용했습니다. `setup-go` 는 러너 tool cache 에 Go 가 있어 내려받지 않았지만, 러너 이미지가 바뀌면 GitHub release asset 에서 받으므로 그 호스트도 허용합니다.
 
+12. **Argo CD GitOps pull 배포**: CI 는 클러스터 자격증명 없이 Git 에 배포 PR 만 올리고, 클러스터 안의 Argo CD 가 main 을 읽어 반영합니다. kind 에서 확인한 것:
+    - 동기화: main 의 staging overlay 로 GHCR 이미지 Pod 2개가 Kyverno Admission(keyless 서명, SLSA provenance)을 통과해 기동
+    - `selfHeal`: `kubectl scale --replicas=5` 를 약 1분 안에 Git 의 2 로 되돌림 (손으로 바꾼 상태는 남지 않음)
+    - AppProject 범위 제한: 같은 프로젝트로 `kube-system` 을 대상으로 한 Application 은 `InvalidSpecError` 로 거부
+    - Docker Desktop 의 AppArmor 미지원은 staging overlay 를 고치지 않고 kind 용 Application 의 `kustomize.patches` 로만 처리했습니다. Git 에 있는 운영 매니페스트와 로컬 차이가 Application 한 곳에 드러납니다.
+    - Argo CD 를 우회해 `kubectl` 로 직접 바꿔도 Admission 정책은 그대로 적용되고, 바꾼 내용은 `selfHeal` 이 되돌립니다. 배포 경로를 Git 하나로 모으는 것이 GitOps 의 보안상 이점입니다.
+
 ## GitHub 에 올릴 때 설정할 것
 
 1. 저장소 생성 후 push (`ghcr.io/<owner>/devsecops-sample` 로 이미지가 올라갑니다. owner 가 다르면 `policy/`, `CODEOWNERS`, `deploy/overlays/staging` 의 `beluga000` 을 바꿉니다)
@@ -123,7 +132,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
    ```
    `user.email` 은 GitHub 계정에 등록된(또는 noreply) 주소여야 Verified 로 표시됩니다.
 7. **Settings → Code security**: Secret scanning + Push protection, Dependabot alerts 활성화
-8. 운영 클러스터: Kyverno 설치 후 `policy/kyverno/common` + `policy/kyverno/github` 적용, Argo CD/Flux 가 `deploy/overlays/staging` 을 동기화
+8. 운영 클러스터: Kyverno 설치 후 `policy/kyverno/common` + `policy/kyverno/github` 적용, Argo CD 에 `deploy/argocd/project.yaml` 과 Application(kind 용 예시: `application-kind.yaml`, 운영에서는 AppArmor 패치 제외)을 적용해 `deploy/overlays/staging` 을 동기화
 
 ## 남은 과제
 
@@ -132,6 +141,6 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 - [x] 서명된 커밋 필수화 (ruleset `signed-commits`: 모든 브랜치, 우회 없음. 개발자 SSH 서명 + 봇 API 커밋)
 - [x] `policy/kyverno/common` 을 `ValidatingPolicy`(CEL) 로 이전 (통제별 6개, initContainers 까지 검사 범위 확대)
 - [x] harden-runner `egress-policy: audit` → 수집된 목록으로 `block` 전환 (source-gate, build. codeql/dependency-review/update-manifest 는 미적용)
-- [ ] Argo CD 를 kind 에 올려 GitOps pull 배포까지 로컬 재현
+- [x] Argo CD 를 kind 에 올려 GitOps pull 배포까지 로컬 재현 (AppProject 최소 권한, 자동 동기화 + selfHeal)
 - [ ] 런타임 탐지(Falco/Tetragon), 서비스 간 mTLS(SPIFFE/SPIRE 또는 서비스 메시)
 - [ ] DAST(OWASP ZAP) 를 staging 배포 후 단계로 추가
