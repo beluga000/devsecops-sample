@@ -10,9 +10,14 @@
 name: ci
 
 on:
+  # PR 에는 경로 필터를 걸지 않는다: 필수 상태 검사가 배포 PR 에도 붙어야 병합할 수 있다.
   pull_request:
   push:
     branches: [main]
+    # 배포 PR(digest 만 변경)을 병합할 때 다시 빌드하면 새 digest 로 배포 PR 이 끝없이 반복된다.
+    # deploy/ 아래만 바뀐 push 는 건너뛴다 (다른 파일이 하나라도 섞이면 정상 실행).
+    paths-ignore:
+      - "deploy/**"
   workflow_dispatch:
 
 permissions: {}

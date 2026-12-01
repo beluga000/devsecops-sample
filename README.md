@@ -33,7 +33,7 @@ cmd/server, internal/api     Go 서비스 (보안 헤더, 입력 allow-list, 서
 Dockerfile                   멀티 스테이지, distroless static:nonroot, 베이스 이미지 digest 고정
 deploy/base                  Namespace(PSA restricted), SA(토큰 미마운트), Deployment(하드닝), NetworkPolicy(default-deny)
 deploy/overlays/local        kind 용 (digest 는 스크립트가 갱신, AppArmor 제거 패치)
-deploy/overlays/staging      GitOps 대상 (digest 는 CI 가 PR 로 갱신)
+deploy/overlays/staging      GitOps 대상 (digest 는 CI 가 PR 로 갱신, deploy/ 만 바뀐 main push 는 재빌드 안 함)
 policy/kyverno/common        워크로드 기본 정책 (ClusterPolicy) — PR 단계와 Admission 에서 같은 파일 사용
 policy/kyverno/local         서명/증명 검증 (ImageValidatingPolicy, 키 기반)
 policy/kyverno/github        서명/증명 검증 (ImageValidatingPolicy, GitHub OIDC keyless + SLSA v1)
