@@ -103,13 +103,14 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 
 1. 저장소 생성 후 push (`ghcr.io/<owner>/devsecops-sample` 로 이미지가 올라갑니다. owner 가 다르면 `policy/`, `CODEOWNERS`, `deploy/overlays/staging` 의 `beluga000` 을 바꿉니다)
 2. **Ruleset `main-protection`** (main 브랜치): PR 필수, 승인 1명, Code Owners 리뷰, 새 커밋 시 기존 승인 무효화, 대화 해결 필수, 상태 검사 필수(`source-gate`, `codeql`, `dependency-review`), 삭제/force push 금지. 저장소 관리자는 **PR 을 통해서만** 우회 가능(1인 저장소에서 본인 PR 병합용)
-3. **Environment `staging`**: 배포 브랜치를 `main` 으로 제한
-4. **배포 전용 GitHub App** (GitOps PR 생성용, `GITHUB_TOKEN` 으로 만든 PR 은 CI 가 돌지 않기 때문)
+3. **Ruleset `signed-commits`** (모든 브랜치 `~ALL`, 우회 없음): `required_signatures`. 서명 없는 커밋은 어느 브랜치에도 push 할 수 없습니다(GH013). main 만 대상으로 하면 squash 병합 커밋은 원래 GitHub 가 서명하므로 효과가 거의 없어 전체 브랜치에 겁니다. Dependabot 커밋과 App 토큰 API 커밋은 GitHub 가 서명하므로 통과합니다
+4. **Environment `staging`**: 배포 브랜치를 `main` 으로 제한
+5. **배포 전용 GitHub App** (GitOps PR 생성용, `GITHUB_TOKEN` 으로 만든 PR 은 CI 가 돌지 않기 때문)
    - Settings → Developer settings → GitHub Apps → New GitHub App
    - Webhook 비활성화, Repository permissions: **Contents: Read and write**, **Pull requests: Read and write** (나머지 없음)
    - "Only on this account" 로 만든 뒤 이 저장소에만 설치
    - 저장소 Settings → Secrets and variables → Actions: Variable `DEPLOY_APP_CLIENT_ID`, Secret `DEPLOY_APP_PRIVATE_KEY`(App 에서 생성한 .pem 전체)
-5. **개발자 커밋 서명 (SSH)**
+6. **개발자 커밋 서명 (SSH)**
    ```bash
    gh auth refresh -h github.com -s admin:ssh_signing_key
    ssh-keygen -t ed25519 -C "git-signing" -f ~/.ssh/id_ed25519_signing
@@ -119,14 +120,14 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
    git config commit.gpgsign true        # 저장소 단위. 모든 저장소에 적용하려면 --global
    ```
    `user.email` 은 GitHub 계정에 등록된(또는 noreply) 주소여야 Verified 로 표시됩니다.
-6. **Settings → Code security**: Secret scanning + Push protection, Dependabot alerts 활성화
-7. 운영 클러스터: Kyverno 설치 후 `policy/kyverno/common` + `policy/kyverno/github` 적용, Argo CD/Flux 가 `deploy/overlays/staging` 을 동기화
+7. **Settings → Code security**: Secret scanning + Push protection, Dependabot alerts 활성화
+8. 운영 클러스터: Kyverno 설치 후 `policy/kyverno/common` + `policy/kyverno/github` 적용, Argo CD/Flux 가 `deploy/overlays/staging` 을 동기화
 
 ## 남은 과제
 
 - [x] GitHub 에서 실제 실행: keyless 서명, SBOM/취약점 증명을 Sigstore 공개 인프라와 Kyverno(운영용 정책)로 검증 완료
 - [x] 빌드를 재사용 워크플로(`build.yml`)로 분리해 SLSA Build L3 충족
-- [ ] 서명된 커밋 필수화 (개발자 SSH 서명 설정 후 ruleset 에 `required_signatures` 추가. 봇 커밋은 API 커밋으로 전환 필요)
+- [x] 서명된 커밋 필수화 (ruleset `signed-commits`: 모든 브랜치, 우회 없음. 개발자 SSH 서명 + 봇 API 커밋)
 - [ ] `policy/kyverno/common` 을 `ValidatingPolicy`(CEL) 로 이전 (`ClusterPolicy` 는 Kyverno 1.19 에서 deprecated, 현재는 동작함)
 - [ ] harden-runner `egress-policy: audit` → 수집된 목록으로 `block` 전환
 - [ ] Argo CD 를 kind 에 올려 GitOps pull 배포까지 로컬 재현
