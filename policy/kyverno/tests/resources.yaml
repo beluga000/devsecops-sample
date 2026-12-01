@@ -53,3 +53,28 @@ spec:
       image: kind-registry:5000/devsecops-sample@sha256:0000000000000000000000000000000000000000000000000000000000000000
       securityContext:
         capabilities: { add: ["NET_ADMIN"] }
+---
+# 본 컨테이너는 정상, initContainer 만 태그 + 외부 레지스트리 + 하드닝/리소스 누락
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-pod-init-container
+  namespace: devsecops-sample
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: { type: RuntimeDefault }
+  initContainers:
+    - name: init
+      image: busybox:latest
+  containers:
+    - name: app
+      image: kind-registry:5000/devsecops-sample@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 32Mi }

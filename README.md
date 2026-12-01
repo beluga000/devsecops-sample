@@ -34,7 +34,7 @@ Dockerfile                   멀티 스테이지, distroless static:nonroot, 베
 deploy/base                  Namespace(PSA restricted), SA(토큰 미마운트), Deployment(하드닝), NetworkPolicy(default-deny)
 deploy/overlays/local        kind 용 (digest 는 스크립트가 갱신, AppArmor 제거 패치)
 deploy/overlays/staging      GitOps 대상 (digest 는 CI 가 PR 로 갱신, deploy/ 만 바뀐 main push 는 재빌드 안 함)
-policy/kyverno/common        워크로드 기본 정책 (ClusterPolicy) — PR 단계와 Admission 에서 같은 파일 사용
+policy/kyverno/common        워크로드 기본 정책 (ValidatingPolicy 6개, CEL) — PR 단계와 Admission 에서 같은 파일 사용
 policy/kyverno/local         서명/증명 검증 (ImageValidatingPolicy, 키 기반)
 policy/kyverno/github        서명/증명 검증 (ImageValidatingPolicy, GitHub OIDC keyless + SLSA v1)
 policy/kyverno/tests         정책 단위 테스트 (정상/위반 리소스)
@@ -98,6 +98,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 
 8. **SLSA Build L3 = 재사용 워크플로 분리**: 빌드, 서명, provenance 생성을 `build.yml`(`workflow_call`, 입력 없음)로 옮기면 Fulcio 인증서의 서명 주체와 provenance 의 `runDetails.builder.id` 가 `build.yml` 이 되고, `buildDefinition.externalParameters.workflow` 에는 호출자 `ci.yml` 이 남습니다. 호출하는 워크플로가 빌드 step 이나 서명 신원을 바꿀 수 없으므로 "격리된 빌더가 서명한 위조 불가 provenance" 조건을 충족합니다. Kyverno 정책은 서명 주체(`build.yml`)와 호출자(`ci.yml`, main)를 함께 검사합니다. 정책을 바꾸면 이전 빌더(`ci.yml`)가 서명한 이미지는 거부되므로, 운영에서는 새 빌더로 만든 이미지를 먼저 배포한 뒤 정책을 바꾸는 순서를 지킵니다.
 9. **서명 커밋 필수화와 봇 커밋**: ruleset 의 `required_signatures` 를 켜면 서명 없는 커밋은 push 할 수 없습니다. 러너에서 `git push` 하던 배포 봇 커밋은 REST API(`git/refs` + `PUT contents`)로 바꿨습니다. **GitHub App 설치 토큰**으로 author 를 지정하지 않고 만든 API 커밋은 GitHub 가 서명합니다(사용자 토큰으로 같은 API 를 호출하면 `unsigned`). 러너에 서명 키를 둘 필요가 없습니다.
+10. **ClusterPolicy → ValidatingPolicy 이전**: 통제 하나를 정책 하나로 나눴습니다(`baseline-*` 6개). CLI 테스트와 Admission 거부 메시지에 어떤 통제가 걸렸는지 바로 나옵니다. `autogen.podControllers` 로 Deployment 등에도 같은 규칙이 생성되며, PR 단계 `kyverno apply` 와 클러스터 Admission 양쪽에서 동작을 확인했습니다. 이전 정책은 initContainer 의 하드닝, 리소스, 레지스트리를 검사하지 않았는데 이번에 범위를 넓혔습니다. 같은 파일을 여러 문서로 나눌 때 YAML anchor 는 `---` 경계를 넘지 못하므로 공통 부분은 반복해서 씁니다. 클러스터에서는 PSA restricted 가 Kyverno 보다 먼저 거부하므로, 정책 자체 검증은 PSA 를 `privileged` 로 둔 임시 네임스페이스에서 했습니다(이중 방어가 실제로 겹쳐 동작함).
 
 ## GitHub 에 올릴 때 설정할 것
 
@@ -128,7 +129,7 @@ scripts/lib.sh               도구 이미지 버전 + digest 고정, 공통 함
 - [x] GitHub 에서 실제 실행: keyless 서명, SBOM/취약점 증명을 Sigstore 공개 인프라와 Kyverno(운영용 정책)로 검증 완료
 - [x] 빌드를 재사용 워크플로(`build.yml`)로 분리해 SLSA Build L3 충족
 - [x] 서명된 커밋 필수화 (ruleset `signed-commits`: 모든 브랜치, 우회 없음. 개발자 SSH 서명 + 봇 API 커밋)
-- [ ] `policy/kyverno/common` 을 `ValidatingPolicy`(CEL) 로 이전 (`ClusterPolicy` 는 Kyverno 1.19 에서 deprecated, 현재는 동작함)
+- [x] `policy/kyverno/common` 을 `ValidatingPolicy`(CEL) 로 이전 (통제별 6개, initContainers 까지 검사 범위 확대)
 - [ ] harden-runner `egress-policy: audit` → 수집된 목록으로 `block` 전환
 - [ ] Argo CD 를 kind 에 올려 GitOps pull 배포까지 로컬 재현
 - [ ] 런타임 탐지(Falco/Tetragon), 서비스 간 mTLS(SPIFFE/SPIRE 또는 서비스 메시)
