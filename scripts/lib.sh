@@ -16,6 +16,9 @@ CURL_IMG="curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7
 
 KIND_VERSION="v0.33.0"
 KYVERNO_VERSION="v1.19.2"
+# Argo CD 설치 매니페스트는 버전과 SHA-256 을 함께 고정한다 (내용이 바뀌면 설치 중단)
+ARGOCD_VERSION="v3.6.3"
+ARGOCD_INSTALL_SHA256="22b404352546b3bd000cd8354de793e8ca748fc8f3b2798cefe397dc4cafef27"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="$ROOT_DIR/.out"
