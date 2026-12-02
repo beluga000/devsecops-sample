@@ -40,6 +40,7 @@ jobs:
         with:
           # audit 모드 14회 실행에서 수집한 접속 대상만 허용한다 (그 외 egress 는 차단).
           # 새 도구나 레지스트리를 추가하면 여기도 갱신해야 job 이 실패하지 않는다.
+          # Docker Hub 레이어는 CloudFront 외에 S3, Cloudflare R2 로도 리다이렉트된다 (2026-12-02 S3 로 넘어가 차단됨).
           egress-policy: block
           allowed-endpoints: >
             github.com:443
@@ -50,6 +51,8 @@ jobs:
             registry-1.docker.io:443
             auth.docker.io:443
             production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
             mirror.gcr.io:443
             check.trivy.dev:443
             tuf-repo-cdn.sigstore.dev:443
