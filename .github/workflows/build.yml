@@ -35,6 +35,7 @@ jobs:
         with:
           # audit 모드 실행에서 수집한 접속 대상만 허용한다 (그 외 egress 는 차단).
           # 빌드 job 은 레지스트리 자격 증명과 OIDC 토큰을 가지므로 유출 경로를 막는 효과가 가장 크다.
+          # Docker Hub 레이어는 CloudFront 외에 S3, Cloudflare R2 로도 리다이렉트된다 (2026-12-02 S3 로 넘어가 차단됨).
           egress-policy: block
           allowed-endpoints: >
             github.com:443
@@ -47,6 +48,8 @@ jobs:
             registry-1.docker.io:443
             auth.docker.io:443
             production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443
             gcr.io:443
             mirror.gcr.io:443
             check.trivy.dev:443
