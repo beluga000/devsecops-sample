@@ -1,0 +1,29 @@
+# Argo CD AppProject: 이 프로젝트의 Application 이 할 수 있는 일을 좁힌다 (최소 권한).
+#   - 소스: 이 저장소만
+#   - 대상: in-cluster 의 devsecops-sample 네임스페이스만
+#   - 클러스터 범위 리소스: Namespace 만 (ClusterRole, CRD, 웹훅 등은 만들 수 없다)
+#   - 네임스페이스 리소스: 매니페스트에 실제로 있는 종류만
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: devsecops-sample
+  namespace: argocd
+spec:
+  description: devsecops-sample staging (GitOps pull)
+  sourceRepos:
+    - https://github.com/beluga000/devsecops-sample.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: devsecops-sample
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ServiceAccount
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: NetworkPolicy
