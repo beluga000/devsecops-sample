@@ -6,4 +6,4 @@ resources:
 images:
   - name: app-image
     newName: ghcr.io/beluga000/devsecops-sample
-    digest: sha256:c017085234eabc775dbd6236c238bc5ab7848ff086350309a67b0dc59ee31c62
+    digest: sha256:ca7bda0c1e69518d361a02cd658f415bfeef4d7aaf8fe4c57915924e4be6e9a9
